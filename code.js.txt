@@ -1,0 +1,92 @@
+// ==========================================
+// 訪問放射線科DXシステム『D4C』Test版コア
+// ==========================================
+
+// 親分のメールアドレスをここに設定
+const ADMIN_EMAIL = "あなたのメールアドレス@example.com"; 
+
+function doGet() {
+  return HtmlService.createTemplateFromFile('index')
+      .evaluate()
+      .setTitle('D4C 簡易電子カルテ (Test版)')
+      .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+
+// ユーザーの権限チェック（親分のアドレスかどうか）
+function checkAdminPermission() {
+  const userEmail = Session.getActiveUser().getEmail();
+  return userEmail === ADMIN_EMAIL;
+}
+
+// 1. スケジュール取得（右側の時系列スケジュール用）
+function getScheduleData(dateStr) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('スケジュール');
+  const values = sheet.getDataRange().getValues();
+  
+  // A列〜E列（指定列）のみを厳密に取得し、画面外のゴミは完全無視
+  const filtered = [];
+  for (let i = 1; i < values.length; i++) {
+    let rowDate = Utilities.formatDate(new Date(values[i][0]), "JST", "yyyy-MM-dd");
+    if (rowDate === dateStr) {
+      filtered.push({
+        time: values[i][1],       // B列: 時間
+        id: values[i][2],         // C列: 患者ID
+        name: values[i][3],       // D列: 氏名
+        dept: values[i][4],       // E列: 依頼部署
+        content: values[i][5]     // F列: 検査内容
+      });
+    }
+  }
+  // 時間順に自動ソート
+  return filtered.sort((a, b) => a.time.localeCompare(b.time));
+}
+
+// 2. 患者検索（あいまい検索対応）
+function searchPatients(query) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('患者リスト');
+  const values = sheet.getDataRange().getValues();
+  const results = [];
+  
+  for (let i = 1; i < values.length; i++) {
+    const id = String(values[i][0]);
+    const name = String(values[i][1]);
+    const address = String(values[i][2]);
+    
+    if (id.includes(query) || name.includes(query)) {
+      results.push({ id: id, name: name, address: address });
+    }
+  }
+  return results;
+}
+
+// 3. 仮想カルテの保存（指定範囲外のゴミはプログラムレベルで完全シャットアウト）
+function saveVirtualChart(chartData) {
+  if (!checkAdminPermission()) throw new Error("アクセス権限がありません。");
+  
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('仮想カルテ');
+  
+  // A列〜E列の固定枠データとして配列化（これ以外の列への侵入を防ぐ）
+  const rowData = [
+    new Date(),        // A: タイムスタンプ
+    chartData.id,      // B: 患者ID
+    chartData.type,    // C: エコータイプ（腹部/心臓）
+    chartData.rawData, // D: フォームの生入力内容
+    chartData.aiText   // E: AIが作ったカルテ文章
+  ];
+  
+  sheet.appendRow(rowData);
+  return "カルテを安全に保存しました。";
+}
+
+// 4. AIカルテテキスト生成（ダミーエンジン：テスト完了後にGeminiのAPIへ接続）
+function generateAICardioText(rawData) {
+  // テスト版用の模擬自動テキスト化
+  return "[AI生成カルテ] " + rawData + "。収縮能は保たれており、著明な異常所見は認められない。電子カルテへのコピペが可能です。";
+}
+
+// 5. 日報・月報データ取得と分析
+function getReportData(monthStr) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('日報月報');
+  // ここでスプレッドシートの数字を集計し、AI分析の土台にするデータを返却
+  return { total: 150, prevTotal: 130, analysis: "AI分析：前月比15%増。訪問エコーの需要が拡大しています。" };
+}

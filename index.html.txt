@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  <style>
+    :root { --bg: #0f172a; --card: #1e293b; --accent: #14b8a6; --text: #f8fafc; --text-sub: #94a3b8; }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: sans-serif; }
+    body { background: var(--bg); color: var(--text); padding: 10px; }
+    
+    /* タブナビゲーション */
+    .tabs { display: flex; background: var(--card); border-radius: 8px; padding: 5px; margin-bottom: 15px; }
+    .tab { flex: 1; text-align: center; padding: 10px 5px; font-size: 12px; color: var(--text-sub); font-weight: bold; border-radius: 6px; cursor: pointer; }
+    .tab.active { background: var(--accent); color: white; }
+    
+    .panel { display: none; background: var(--card); padding: 15px; border-radius: 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.2); }
+    .panel.active { display: block; }
+    
+    h2 { font-size: 18px; color: var(--accent); margin-bottom: 15px; display: flex; align-items: center; gap: 8px; }
+    input, select, textarea, button { width: 100%; padding: 12px; margin-bottom: 12px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: white; font-size: 14px; }
+    button { background: var(--accent); font-weight: bold; border: none; cursor: pointer; }
+    
+    /* リストデザイン */
+    .list-item { background: #0f172a; padding: 12px; border-radius: 8px; margin-bottom: 8px; border-left: 4px solid var(--accent); }
+    .list-item .time { font-weight: bold; color: var(--accent); }
+    
+    /* 管理者限定アラート */
+    .admin-lock { background: rgba(239, 68, 68, 0.1); border: 1px dashed #ef4444; padding: 15px; border-radius: 8px; text-align: center; color: #f87171; }
+  </style>
+</head>
+<body>
+
+  <div class="tabs">
+    <div class="tab active" onclick="switchTab('todo')"><i class="fa-solid fa-calendar-day"></i><br>Todo</div>
+    <div class="tab" onclick="switchTab('patients')"><i class="fa-solid fa-map-location-dot"></i><br>患者・Map</div>
+    <div class="tab" onclick="switchTab('ehr')"><i class="fa-solid fa-user-doctor"></i><br>仮想カルテ</div>
+    <div class="tab" onclick="switchTab('reports')"><i class="fa-solid fa-chart-pie"></i><br>日報・月報</div>
+  </div>
+
+  <div id="panel-todo" class="panel active">
+    <h2><i class="fa-solid fa-calendar"></i>日付選択</h2>
+    <input type="date" id="todo-date" onchange="loadSchedule()">
+    <h2><i class="fa-solid fa-list-check"></i>本日の検査スケジュール (時間順)</h2>
+    <div id="schedule-list">日付を選択すると自動ソートして並びます。</div>
+  </div>
+
+  <div id="panel-patients" class="panel">
+    <h2><i class="fa-solid fa-magnifying-glass"></i>患者検索窓</h2>
+    <input type="text" id="search-query" placeholder="IDまたは氏名を入力..." oninput="doSearch()">
+    <div id="search-results"></div>
+  </div>
+
+  <div id="panel-ehr" class="panel">
+    <div id="ehr-auth-lock" class="admin-lock">
+      <i class="fa-solid fa-lock" style="font-size: 24px; margin-bottom: 10px;"></i><br>
+      この画面は管理者専用聖域です。一般アドレスからは触れません。
+    </div>
+    <div id="ehr-content" style="display:none;">
+      <h2><i class="fa-solid fa-folder-plus"></i>事前入力 & エコーフォーム</h2>
+      <input type="text" id="ehr-id" placeholder="患者ID">
+      <select id="echo-type" onchange="toggleEchoForm()">
+        <option value="abdominal">① 腹部エコーフォーム</option>
+        <option value="cardiac">② 心臓エコーフォーム</option>
+      </select>
+      
+      <textarea id="echo-raw-input" rows="4" placeholder="【現場ポチポチ欄】例：EF 65%, 脂肪肝あり、MR軽度..."></textarea>
+      <button onclick="triggerAI()">AIカルテテキスト生成</button>
+      
+      <h2><i class="fa-solid fa-robot"></i>AI生成カルテ（電子カルテコピペ用）</h2>
+      <textarea id="ai-output" rows="5" readonly placeholder="ここにAIが作った文章が出ます。長押しコピペ可能。"></textarea>
+      <button style="background:#0284c7;" onclick="saveChart()">カルテ情報をデータベースへ安全保存</button>
+    </div>
+  </div>
+
+  <div id="panel-reports" class="panel">
+    <h2><i class="fa-solid fa-chart-bar"></i>データ集計とAIデータ分析</h2>
+    <input type="month" id="report-month" onchange="loadReport()">
+    <div class="list-item" id="report-summary">月を選択してください。</div>
+  </div>
+
+  <script>
+    // タブ切り替えロジック
+    function switchTab(tabId) {
+      document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+      document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+      event.currentTarget.classList.add('active');
+      document.getElementById('panel-' + tabId).classList.add('active');
+      
+      if(tabId === 'ehr') checkPermission();
+    }
+
+    // 管理者権限チェック
+    function checkPermission() {
+      google.script.run.withSuccessHandler(function(isAdmin) {
+        if(isAdmin) {
+          document.getElementById('ehr-auth-lock').style.display = 'none';
+          document.getElementById('ehr-content').style.display = 'block';
+        }
+      }).checkAdminPermission();
+    }
+
+    // スケジュール自動ソート読込
+    function loadSchedule() {
+      const date = document.getElementById('todo-date').value;
+      google.script.run.withSuccessHandler(function(data) {
+        let html = '';
+        if(data.length === 0) html = '予定はありません。';
+        data.forEach(item => {
+          html += `<div class="list-item"><span class="time">${item.time}</span> | ${item.id} ${item.name}<br><small>部署: ${item.dept} / 内容: ${item.content}</small></div>`;
+        });
+        document.getElementById('schedule-list').innerHTML = html;
+      }).getScheduleData(date);
+    }
+
+    // 患者検索＆マップ連動
+    function doSearch() {
+      const q = document.getElementById('search-query').value;
+      if(q.length < 2) return;
+      google.script.run.withSuccessHandler(function(data) {
+        let html = '';
+        data.forEach(p => {
+          html += `<div class="list-item">
+            <strong>${p.name} (${p.id})</strong><br><small>${p.address}</small><br>
+            <button style="padding:5px; margin-top:5px; width:auto; font-size:12px;" onclick="window.open('https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.address)}')"><i class="fa-solid fa-location-dot"></i> Map連動</button>
+          </div>`;
+        });
+        document.getElementById('search-results').innerHTML = html;
+      }).searchPatients(q);
+    }
+
+    // AIテキスト化トリガー
+    function triggerAI() {
+      const raw = document.getElementById('echo-raw-input').value;
+      google.script.run.withSuccessHandler(function(text) {
+        document.getElementById('ai-output').value = text;
+      }).generateAICardioText(raw);
+    }
+
+    // カルテ保存
+    function saveChart() {
+      const data = {
+        id: document.getElementById('ehr-id').value,
+        type: document.getElementById('echo-type').value,
+        rawData: document.getElementById('echo-raw-input').value,
+        aiText: document.getElementById('ai-output').value
+      };
+      google.script.run.withSuccessHandler(function(msg) {
+        alert(msg);
+      }).saveVirtualChart(data);
+    }
+
+    // 日報月報の読込
+    function loadReport() {
+      const m = document.getElementById('report-month').value;
+      google.script.run.withSuccessHandler(function(res) {
+        document.getElementById('report-summary').innerHTML = `
+          <p><strong>当月総検査数:</strong> ${res.total} 件 (前月: ${res.prevTotal} 件)</p>
+          <hr style="margin:10px 0; border:none; border-top:1px solid #334155;">
+          <p style="color:#38bdf8;"><i class="fa-solid fa-brain"></i> ${res.analysis}</p>
+        `;
+      }).getReportData(m);
+    }
+  </script>
+</body>
+</html>
